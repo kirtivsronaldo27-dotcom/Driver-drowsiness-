@@ -76,32 +76,27 @@ function mar(p) {
 async function loadDetector() {
     setMessage("Loading face detection model...");
 
-    const { FaceLandmarker, FilesetResolver } =
-        await import(
-            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22"
-        );
+    const { FaceLandmarker, FilesetResolver } = await import(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/vision_bundle.mjs"
+    );
 
     const vision = await FilesetResolver.forVisionTasks(
         "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm"
     );
 
-    detector = await FaceLandmarker.createFromOptions(
-        vision,
-        {
-            baseOptions: {
-                modelAssetPath:
-                    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-
-                delegate: "CPU"
-            },
-
-            runningMode: "VIDEO",
-            numFaces: 1
-        }
-    );
+    detector = await FaceLandmarker.createFromOptions(vision, {
+        baseOptions: {
+            modelAssetPath:
+                "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+            delegate: "CPU"
+        },
+        runningMode: "VIDEO",
+        numFaces: 1
+    });
 
     setMessage("Face detection model loaded successfully!");
 }
+
 
 // Start camera and monitoring
 async function start() {
