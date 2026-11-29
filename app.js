@@ -1,4 +1,4 @@
-import {FaceLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22";
+
 const v=document.querySelector("#video"),c=document.querySelector("#canvas"),ctx=c.getContext("2d");
 let detector,stream,active=false,last=-1,history=[],base=null;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
