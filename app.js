@@ -2,7 +2,35 @@
 const v=document.querySelector("#video"),c=document.querySelector("#canvas"),ctx=c.getContext("2d");
 let detector,stream,active=false,last=-1,history=[],base=null;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
-async function load(){document.querySelector("#msg").textContent="Loading model…";const vision=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm");detector=await FaceLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",delegate:"GPU"},runningMode:"VIDEO",numFaces:1});}
+
+async function loadDetector() {
+
+    document.getElementById("message").innerText =
+        "Loading face detection...";
+
+    const { FaceLandmarker, FilesetResolver } =
+        await import(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22"
+        );
+
+    const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm"
+    );
+
+    detector = await FaceLandmarker.createFromOptions(
+        vision,
+        {
+            baseOptions: {
+                modelAssetPath:
+                    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+                delegate: "CPU"
+            },
+            runningMode: "VIDEO",
+            numFaces: 1
+        }
+    );
+}
+
 function ear(p){const a=[33,160,158,133,153,144],b=[362,385,387,263,373,380];function e(x){return (dist(p[x[1]],p[x[5]])+dist(p[x[2]],p[x[4]]))/(2*dist(p[x[0]],p[x[3]])+1e-6)}return(e(a)+e(b))/2}
 function mar(p){return dist(p[13],p[14])/(dist(p[78],p[308])+1e-6)}
 async function start(){try{if(!detector)await load();stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:false});v.srcObject=stream;await v.play();c.width=v.videoWidth;c.height=v.videoHeight;active=true;history=[];base=null;document.querySelector("#msg").textContent="Camera running";requestAnimationFrame(loop)}catch(e){document.querySelector("#msg").textContent="Camera failed: "+e.message+" (use HTTPS and allow permission)"}}
