@@ -8,7 +8,6 @@ const marEl = document.querySelector("#mar");
 const perEl = document.querySelector("#perclos");
 const scoreEl = document.querySelector("#score");
 const statusEl = document.querySelector("#status");
-const msgEl = document.querySelector("#msg");
 
 let detector = null;
 let stream = null;
@@ -17,12 +16,65 @@ let lastVideoTime = -1;
 let history = [];
 let base = null;
 
-// Calculate distance between two facial landmarks
-const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// Safely update message, even if the HTML element is missing
+function setMessage(text) {
+    let msg = document.querySelector("#msg");
+
+    if (!msg) {
+        msg = document.createElement("p");
+        msg.id = "msg";
+
+        const camera = document.querySelector(".camera");
+
+        if (camera) {
+            camera.insertAdjacentElement("afterend", msg);
+        } else {
+            document.body.appendChild(msg);
+        }
+    }
+
+    msg.textContent = text;
+}
+
+// Update status box
+function setStatus(text, color = "#334155") {
+    if (statusEl) {
+        statusEl.textContent = text;
+        statusEl.style.background = color;
+    }
+}
+
+// Distance between two facial landmarks
+function dist(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+// Calculate Eye Aspect Ratio (EAR)
+function ear(p) {
+    const left = [33, 160, 158, 133, 153, 144];
+    const right = [362, 385, 387, 263, 373, 380];
+
+    function calculate(points) {
+        return (
+            dist(p[points[1]], p[points[5]]) +
+            dist(p[points[2]], p[points[4]])
+        ) / (
+            2 * dist(p[points[0]], p[points[3]]) + 0.000001
+        );
+    }
+
+    return (calculate(left) + calculate(right)) / 2;
+}
+
+// Calculate Mouth Aspect Ratio (MAR)
+function mar(p) {
+    return dist(p[13], p[14]) /
+        (dist(p[78], p[308]) + 0.000001);
+}
 
 // Load MediaPipe face detection model
 async function loadDetector() {
-    msgEl.textContent = "Loading face detection model...";
+    setMessage("Loading face detection model...");
 
     const { FaceLandmarker, FilesetResolver } =
         await import(
@@ -39,37 +91,16 @@ async function loadDetector() {
             baseOptions: {
                 modelAssetPath:
                     "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+
                 delegate: "CPU"
             },
+
             runningMode: "VIDEO",
             numFaces: 1
         }
     );
 
-    msgEl.textContent = "Face detection model loaded!";
-}
-
-// Calculate Eye Aspect Ratio (EAR)
-function ear(p) {
-    const a = [33, 160, 158, 133, 153, 144];
-    const b = [362, 385, 387, 263, 373, 380];
-
-    function e(x) {
-        return (
-            dist(p[x[1]], p[x[5]]) +
-            dist(p[x[2]], p[x[4]])
-        ) / (
-            2 * dist(p[x[0]], p[x[3]]) + 0.000001
-        );
-    }
-
-    return (e(a) + e(b)) / 2;
-}
-
-// Calculate Mouth Aspect Ratio (MAR)
-function mar(p) {
-    return dist(p[13], p[14]) /
-        (dist(p[78], p[308]) + 0.000001);
+    setMessage("Face detection model loaded successfully!");
 }
 
 // Start camera and monitoring
@@ -77,46 +108,52 @@ async function start() {
     if (active) return;
 
     try {
-        msgEl.textContent = "Requesting camera permission...";
+        setMessage("Requesting camera permission...");
+        setStatus("Starting camera...", "#334155");
 
+        // Request front camera
         stream = await navigator.mediaDevices.getUserMedia({
             video: {
-                facingMode: "user"
+                facingMode: "user",
+                width: { ideal: 640 },
+                height: { ideal: 480 }
             },
             audio: false
         });
 
         v.srcObject = stream;
+
         await v.play();
 
-        c.width = v.videoWidth;
-        c.height = v.videoHeight;
+        // Set canvas dimensions
+        c.width = v.videoWidth || 640;
+        c.height = v.videoHeight || 480;
 
-        msgEl.textContent = "Camera started. Loading model...";
+        setMessage("Camera started. Loading AI model...");
 
+        // Load model only once
         if (!detector) {
             await loadDetector();
         }
 
         active = true;
+        lastVideoTime = -1;
         history = [];
         base = null;
-        lastVideoTime = -1;
 
-        msgEl.textContent = "Camera running successfully";
-        statusEl.textContent = "Monitoring";
-        statusEl.style.background = "#065f46";
+        setMessage("Monitoring started successfully!");
+        setStatus("Looking for face...", "#334155");
 
         requestAnimationFrame(loop);
 
-    } catch (e) {
-        console.error(e);
+    } catch (error) {
+        console.error("Camera/model error:", error);
 
-        msgEl.textContent =
-            "Error: " + e.name + " - " + e.message;
+        setMessage(
+            "Error: " + error.name + " - " + error.message
+        );
 
-        statusEl.textContent = "Camera / Model Error";
-        statusEl.style.background = "#991b1b";
+        setStatus("Unable to start", "#991b1b");
 
         if (stream) {
             stream.getTracks().forEach(track => track.stop());
@@ -128,107 +165,134 @@ async function start() {
     }
 }
 
-// Main monitoring loop
+// Main face detection loop
 function loop() {
     if (!active) return;
 
-    if (v.currentTime !== lastVideoTime) {
+    if (v.readyState >= 2 && v.currentTime !== lastVideoTime) {
         lastVideoTime = v.currentTime;
 
-        const results = detector.detectForVideo(
-            v,
-            performance.now()
-        );
-
-        ctx.clearRect(0, 0, c.width, c.height);
-
-        if (results.faceLandmarks &&
-            results.faceLandmarks.length > 0) {
-
-            const p = results.faceLandmarks[0];
-
-            const E = ear(p);
-            const M = mar(p);
-
-            // Calculate baseline EAR
-            base = base === null
-                ? E
-                : base * 0.96 + E * 0.04;
-
-            // Detect closed eyes
-            const closed = E < Math.max(0.18, base * 0.72);
-
-            // Store eye closure history
-            history.push(closed ? 1 : 0);
-
-            if (history.length > 180) {
-                history.shift();
-            }
-
-            // Calculate PERCLOS
-            const P = history.reduce(
-                (sum, value) => sum + value,
-                0
-            ) / history.length;
-
-            // Calculate drowsiness score
-            let S = Math.min(
-                100,
-                Math.round(
-                    P * 65 +
-                    Math.max(
-                        0,
-                        (base - E) / Math.max(base, 0.01)
-                    ) * 35 +
-                    (M > 0.65 ? 10 : 0)
-                )
+        try {
+            const result = detector.detectForVideo(
+                v,
+                performance.now()
             );
 
-            // Update metrics
-            earEl.textContent = E.toFixed(3);
-            marEl.textContent = M.toFixed(3);
-            perEl.textContent = (P * 100).toFixed(1) + "%";
-            scoreEl.textContent = S + "/100";
+            ctx.clearRect(0, 0, c.width, c.height);
 
-            // Update warning status
-            if (S >= 70) {
-                statusEl.textContent = "DROWSINESS WARNING!";
-                statusEl.style.background = "#991b1b";
-            } else if (S >= 40 || closed) {
-                statusEl.textContent = "Possible fatigue detected";
-                statusEl.style.background = "#854d0e";
-            } else {
-                statusEl.textContent = "Alert — eyes open";
-                statusEl.style.background = "#065f46";
-            }
+            if (result.faceLandmarks &&
+                result.faceLandmarks.length > 0) {
 
-            // Draw facial landmarks
-            ctx.fillStyle = "#00ff99";
+                const p = result.faceLandmarks[0];
 
-            p.forEach(point => {
-                ctx.beginPath();
+                // Calculate metrics
+                const E = ear(p);
+                const M = mar(p);
 
-                ctx.arc(
-                    point.x * c.width,
-                    point.y * c.height,
-                    2,
+                // Baseline EAR calibration
+                base = base === null
+                    ? E
+                    : base * 0.96 + E * 0.04;
+
+                // Detect closed eyes
+                const closed = E < Math.max(0.18, base * 0.72);
+
+                // Store eye closure history
+                history.push(closed ? 1 : 0);
+
+                if (history.length > 180) {
+                    history.shift();
+                }
+
+                // Calculate PERCLOS
+                const P = history.reduce(
+                    (sum, value) => sum + value,
+                    0
+                ) / history.length;
+
+                // Calculate simplified drowsiness score
+                const eyeDrop = Math.max(
                     0,
-                    Math.PI * 2
+                    (base - E) / Math.max(base, 0.01)
                 );
 
-                ctx.fill();
-            });
+                const S = Math.min(
+                    100,
+                    Math.round(
+                        P * 65 +
+                        eyeDrop * 35 +
+                        (M > 0.65 ? 10 : 0)
+                    )
+                );
 
-        } else {
-            statusEl.textContent = "Face not detected";
-            statusEl.style.background = "#854d0e";
+                // Update metric displays
+                if (earEl) earEl.textContent = E.toFixed(3);
+                if (marEl) marEl.textContent = M.toFixed(3);
+
+                if (perEl) {
+                    perEl.textContent =
+                        (P * 100).toFixed(1) + "%";
+                }
+
+                if (scoreEl) {
+                    scoreEl.textContent = S + "/100";
+                }
+
+                // Update alert
+                if (S >= 70) {
+                    setStatus(
+                        "DROWSINESS WARNING!",
+                        "#991b1b"
+                    );
+                } else if (S >= 40 || closed) {
+                    setStatus(
+                        "Possible fatigue detected",
+                        "#854d0e"
+                    );
+                } else {
+                    setStatus(
+                        "Alert - Eyes open",
+                        "#065f46"
+                    );
+                }
+
+                // Draw face landmarks
+                ctx.fillStyle = "#00ff99";
+
+                p.forEach(point => {
+                    ctx.beginPath();
+
+                    ctx.arc(
+                        point.x * c.width,
+                        point.y * c.height,
+                        2,
+                        0,
+                        Math.PI * 2
+                    );
+
+                    ctx.fill();
+                });
+
+            } else {
+                setStatus(
+                    "Face not detected - look at camera",
+                    "#854d0e"
+                );
+            }
+
+        } catch (error) {
+            console.error("Detection error:", error);
+
+            setMessage("Detection error: " + error.message);
         }
     }
 
-    requestAnimationFrame(loop);
+    if (active) {
+        requestAnimationFrame(loop);
+    }
 }
 
-// Stop camera and monitoring
+// Stop camera
 function stop() {
     active = false;
 
@@ -241,29 +305,35 @@ function stop() {
 
     ctx.clearRect(0, 0, c.width, c.height);
 
-    earEl.textContent = "—";
-    marEl.textContent = "—";
-    perEl.textContent = "—";
-    scoreEl.textContent = "—";
+    // Reset displayed metrics
+    if (earEl) earEl.textContent = "—";
+    if (marEl) marEl.textContent = "—";
+    if (perEl) perEl.textContent = "—";
+    if (scoreEl) scoreEl.textContent = "—";
 
     history = [];
     base = null;
     lastVideoTime = -1;
 
-    statusEl.textContent = "Stopped";
-    statusEl.style.background = "#334155";
-
-    msgEl.textContent = "Camera stopped";
+    setStatus("Stopped", "#334155");
+    setMessage("Camera stopped.");
 }
 
 // Connect buttons
-document.querySelector("#start").addEventListener("click", start);
-document.querySelector("#stop").addEventListener("click", stop);
+document.querySelector("#start").addEventListener(
+    "click",
+    start
+);
+
+document.querySelector("#stop").addEventListener(
+    "click",
+    stop
+);
 
 // Register service worker
 if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js")
-        .catch(error => console.log("Service Worker:", error));
+        .catch(error => {
+            console.log("Service worker error:", error);
+        });
 }
-
-
