@@ -16,6 +16,166 @@ let lastVideoTime = -1;
 let history = [];
 let base = null;
 
+// ---------------- Alert alarm system ----------------
+const ALARM_EYES_CLOSED_MS = 1500; // eyes shut this long -> alarm
+const ALARM_FACE_LOST_MS = 4000;   // face missing this long (head nodded down) -> alarm
+const ALARM_SCORE = 70;            // drowsiness score that triggers alarm
+const CLEAR_SCORE = 50;            // score must drop below this to auto-stop
+const CLEAR_HOLD_MS = 1500;        // ...and stay awake this long
+const SNOOZE_MS = 5000;            // pause after "I'm awake" is tapped
+
+const overlayEl = document.querySelector("#alarmOverlay");
+const reasonEl = document.querySelector("#alarmReason");
+const soundOnEl = document.querySelector("#soundOn");
+
+let audioCtx = null;
+let alarmGain = null;
+let alarmOsc = null;
+let beepTimer = null;
+let alarmOn = false;
+let closedSince = null;
+let faceLostSince = null;
+let awakeSince = null;
+let snoozeUntil = 0;
+let wakeLock = null;
+
+// Browsers only allow audio after a user tap, so call this from a click
+function unlockAudio() {
+    try {
+        if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            audioCtx = new AC();
+        }
+        if (audioCtx.state === "suspended") audioCtx.resume();
+    } catch (e) {
+        console.log("Audio unavailable:", e);
+    }
+}
+
+function startAlarm(reason) {
+    if (reasonEl) reasonEl.textContent = reason;
+    if (alarmOn) return;
+    alarmOn = true;
+
+    if (overlayEl) overlayEl.classList.add("show");
+
+    if (soundOnEl && !soundOnEl.checked) return;
+
+    // Loud two-tone siren generated in the browser (no audio file needed)
+    unlockAudio();
+    if (audioCtx) {
+        alarmOsc = audioCtx.createOscillator();
+        alarmGain = audioCtx.createGain();
+        alarmOsc.type = "square";
+        alarmOsc.frequency.value = 880;
+        alarmGain.gain.value = 0;
+        alarmOsc.connect(alarmGain).connect(audioCtx.destination);
+        alarmOsc.start();
+
+        let high = false;
+        let on = true;
+        beepTimer = setInterval(() => {
+            if (!alarmOsc) return;
+            const t = audioCtx.currentTime;
+            high = !high;
+            on = !on;
+            alarmOsc.frequency.setValueAtTime(high ? 1320 : 880, t);
+            alarmGain.gain.setTargetAtTime(on ? 0 : 0.6, t, 0.01);
+        }, 220);
+    }
+
+    if (navigator.vibrate) {
+        navigator.vibrate([600, 200, 600, 200, 600, 200, 600, 200, 600]);
+    }
+}
+
+function stopAlarm() {
+    if (!alarmOn) return;
+    alarmOn = false;
+
+    if (overlayEl) overlayEl.classList.remove("show");
+    if (beepTimer) clearInterval(beepTimer);
+    beepTimer = null;
+
+    if (alarmOsc) {
+        try { alarmOsc.stop(); } catch (e) {}
+        alarmOsc.disconnect();
+        alarmOsc = null;
+    }
+    alarmGain = null;
+
+    if (navigator.vibrate) navigator.vibrate(0);
+}
+
+// Keep vibrating while the alarm is on
+setInterval(() => {
+    if (alarmOn && navigator.vibrate && (!soundOnEl || soundOnEl.checked)) {
+        navigator.vibrate([600, 200, 600, 200, 600, 200, 600, 200, 600]);
+    }
+}, 4000);
+
+// Decide each frame whether the alarm should sound
+function updateAlarm({ faceFound, closed, score }) {
+    const now = performance.now();
+
+    if (faceFound) {
+        faceLostSince = null;
+        closedSince = closed ? (closedSince ?? now) : null;
+    } else {
+        closedSince = null;
+        faceLostSince = faceLostSince ?? now;
+    }
+
+    if (now < snoozeUntil) return;
+
+    let reason = null;
+    if (closedSince !== null && now - closedSince >= ALARM_EYES_CLOSED_MS) {
+        reason = "Eyes closed for too long";
+    } else if (faceFound && score >= ALARM_SCORE) {
+        reason = "High drowsiness score (" + score + "/100)";
+    } else if (faceLostSince !== null && now - faceLostSince >= ALARM_FACE_LOST_MS) {
+        reason = "Face not visible - head may have dropped";
+    }
+
+    if (reason) {
+        awakeSince = null;
+        startAlarm(reason);
+    } else if (alarmOn) {
+        // Auto-stop once the driver has been clearly awake for a moment
+        if (faceFound && !closed && score < CLEAR_SCORE) {
+            awakeSince = awakeSince ?? now;
+            if (now - awakeSince >= CLEAR_HOLD_MS) stopAlarm();
+        } else {
+            awakeSince = null;
+        }
+    }
+}
+
+function resetAlarmState() {
+    stopAlarm();
+    closedSince = null;
+    faceLostSince = null;
+    awakeSince = null;
+    snoozeUntil = 0;
+}
+
+// Keep the screen on while monitoring
+async function requestWakeLock() {
+    try {
+        if ("wakeLock" in navigator) {
+            wakeLock = await navigator.wakeLock.request("screen");
+        }
+    } catch (e) {
+        console.log("Wake lock unavailable:", e);
+    }
+}
+
+document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && active) requestWakeLock();
+});
+// ----------------------------------------------------
+
 // Safely update message, even if the HTML element is missing
 function setMessage(text) {
     let msg = document.querySelector("#msg");
@@ -102,6 +262,8 @@ async function loadDetector() {
 async function start() {
     if (active) return;
 
+    unlockAudio(); // must happen during the button tap
+
     try {
         setMessage("Requesting camera permission...");
         setStatus("Starting camera...", "#334155");
@@ -135,6 +297,9 @@ async function start() {
         lastVideoTime = -1;
         history = [];
         base = null;
+
+        resetAlarmState();
+        requestWakeLock();
 
         setMessage("Monitoring started successfully!");
         setStatus("Looking for face...", "#334155");
@@ -251,6 +416,8 @@ function loop() {
                     );
                 }
 
+                updateAlarm({ faceFound: true, closed, score: S });
+
                 // Draw face landmarks
                 ctx.fillStyle = "#00ff99";
 
@@ -273,6 +440,8 @@ function loop() {
                     "Face not detected - look at camera",
                     "#854d0e"
                 );
+
+                updateAlarm({ faceFound: false, closed: false, score: 0 });
             }
 
         } catch (error) {
@@ -290,6 +459,13 @@ function loop() {
 // Stop camera
 function stop() {
     active = false;
+
+    resetAlarmState();
+
+    if (wakeLock) {
+        wakeLock.release().catch(() => {});
+        wakeLock = null;
+    }
 
     if (stream) {
         stream.getTracks().forEach(track => track.stop());
@@ -324,6 +500,19 @@ document.querySelector("#stop").addEventListener(
     "click",
     stop
 );
+
+// Alarm buttons
+document.querySelector("#dismissAlarm").addEventListener("click", () => {
+    stopAlarm();
+    snoozeUntil = performance.now() + SNOOZE_MS;
+    closedSince = null;
+    faceLostSince = null;
+});
+
+document.querySelector("#testAlarm").addEventListener("click", () => {
+    unlockAudio();
+    startAlarm("Test alarm - tap \"I'm awake\" to stop");
+});
 
 // Register service worker
 if ("serviceWorker" in navigator) {
