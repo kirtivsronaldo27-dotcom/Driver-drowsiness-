@@ -27,6 +27,15 @@ button{flex:1;padding:14px;border:0;border-radius:10px;font-weight:bold}
 .metric strong{display:block;font-size:22px;margin-top:5px}
 #status{padding:14px;margin-top:12px;border-radius:10px;text-align:center;background:#334155;font-weight:bold}
 #msg{color:#facc15;font-size:13px;margin-top:8px}
+.alarm-controls{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.alarm-controls label{flex:1;display:flex;gap:8px;align-items:center;font-size:14px}
+#testAlarm{flex:0 0 auto;background:#facc15;padding:10px 14px}
+#alarmOverlay{position:fixed;inset:0;z-index:999;display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;background:#b91c1c;color:#fff;text-align:center;padding:24px}
+#alarmOverlay.show{display:flex;animation:flash .5s steps(1) infinite}
+#alarmOverlay h1{font-size:44px;margin:0}
+#alarmOverlay p{font-size:18px;margin:0}
+#dismissAlarm{flex:0 0 auto;background:#fff;color:#b91c1c;font-size:20px;padding:18px 32px}
+@keyframes flash{50%{background:#450a0a}}
 </style>
 </head>
 
@@ -81,6 +90,11 @@ button{flex:1;padding:14px;border:0;border-radius:10px;font-weight:bold}
 </div>
 
 <div id="status">Camera not started</div>
+
+<div class="alarm-controls">
+<label><input type="checkbox" id="soundOn" checked> Sound + vibration alarm</label>
+<button id="testAlarm" type="button">Test alarm</button>
+</div>
 </section>
 
 <section class="card">
@@ -92,6 +106,12 @@ Camera processing occurs in the browser; the video is not uploaded by this app.
 </section>
 
 </main>
+
+<div id="alarmOverlay" role="alertdialog" aria-live="assertive">
+<h1>⚠ WAKE UP!</h1>
+<p id="alarmReason">Drowsiness detected</p>
+<button id="dismissAlarm" type="button">I'm awake</button>
+</div>
 
 <script type="module" src="app.js"></script>
 
